@@ -66,6 +66,7 @@ func Generate() (*Identity, error) {
 		Public:  pub,
 		Private: priv,
 		ID:      id,
+		Addr:    AddressFromNodeID(id),
 	}, nil
 }
 
@@ -103,6 +104,7 @@ func FromPrivateKey(priv ed25519.PrivateKey) (*Identity, error) {
 		Public:  pub,
 		Private: privCopy,
 		ID:      id,
+		Addr:    AddressFromNodeID(id),
 	}, nil
 }
 
