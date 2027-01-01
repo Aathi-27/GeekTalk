@@ -295,7 +295,10 @@ func TestIdentityNewRespectsConfigDataDir(t *testing.T) {
 	configDataDir := t.TempDir()
 
 	configPath := filepath.Join(configDir, "config.json")
-	contents := []byte(`{"data_dir": "` + configDataDir + `"}`)
+	contents, err := json.Marshal(map[string]string{"data_dir": configDataDir})
+	if err != nil {
+		t.Fatalf("marshal config: %v", err)
+	}
 	if err := os.WriteFile(configPath, contents, 0o600); err != nil {
 		t.Fatalf("write config file: %v", err)
 	}
