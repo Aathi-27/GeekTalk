@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -226,7 +227,7 @@ func writeIdentityInfo(cmd *cobra.Command, info identityInfo, asJSON bool) error
 // interactive terminal prompt with echo disabled, then a single line read from
 // the command's input so pipes and tests work.
 func resolvePassphrase(cmd *cobra.Command, confirm bool) (string, error) {
-	if value := strings.TrimSpace(os.Getenv(passphraseEnv)); value != "" {
+	if value := os.Getenv(passphraseEnv); value != "" {
 		return value, nil
 	}
 
@@ -234,7 +235,7 @@ func resolvePassphrase(cmd *cobra.Command, confirm bool) (string, error) {
 		return readPassphraseTerminal(cmd, file, confirm)
 	}
 
-	return readPassphraseLines(cmd, confirm)
+	return readPassphraseStdin(cmd)
 }
 
 // readPassphraseTerminal prompts on the command's error stream with terminal
@@ -245,13 +246,13 @@ func readPassphraseTerminal(cmd *cobra.Command, file *os.File, confirm bool) (st
 	}
 
 	first, err := term.ReadPassword(int(file.Fd()))
+	defer clear(first)
 	if _, werr := fmt.Fprintln(cmd.ErrOrStderr()); werr != nil {
 		return "", werr
 	}
 	if err != nil {
 		return "", fmt.Errorf("read passphrase: %w", err)
 	}
-	defer clear(first)
 
 	if len(first) == 0 {
 		return "", errors.New("passphrase must not be empty")
@@ -266,13 +267,13 @@ func readPassphraseTerminal(cmd *cobra.Command, file *os.File, confirm bool) (st
 	}
 
 	second, err := term.ReadPassword(int(file.Fd()))
+	defer clear(second)
 	if _, werr := fmt.Fprintln(cmd.ErrOrStderr()); werr != nil {
 		return "", werr
 	}
 	if err != nil {
 		return "", fmt.Errorf("read passphrase confirmation: %w", err)
 	}
-	defer clear(second)
 
 	if string(first) != string(second) {
 		return "", errors.New("passphrases do not match")
@@ -281,42 +282,30 @@ func readPassphraseTerminal(cmd *cobra.Command, file *os.File, confirm bool) (st
 	return string(first), nil
 }
 
-// readPassphraseLines reads the passphrase from the command's input stream, one
-// line per prompt, for pipes and unit tests.
-func readPassphraseLines(cmd *cobra.Command, confirm bool) (string, error) {
-	reader := bufio.NewReader(cmd.InOrStdin())
-
-	first, err := readPassphraseLine(reader)
+// readPassphraseStdin reads a single passphrase line from the command's input
+// stream. Non-TTY input is never confirmed, so a piped passphrase works without
+// a terminal: echo "secret" | geektalk identity new.
+func readPassphraseStdin(cmd *cobra.Command) (string, error) {
+	passphrase, err := readPassphraseLine(bufio.NewReader(cmd.InOrStdin()))
 	if err != nil {
 		return "", err
 	}
-	if first == "" {
+	if passphrase == "" {
 		return "", errors.New("passphrase must not be empty")
 	}
 
-	if !confirm {
-		return first, nil
-	}
-
-	second, err := readPassphraseLine(reader)
-	if err != nil {
-		return "", err
-	}
-
-	if first != second {
-		return "", errors.New("passphrases do not match")
-	}
-
-	return first, nil
+	return passphrase, nil
 }
 
-// readPassphraseLine reads one line and trims the trailing newline.
+// readPassphraseLine reads one line and trims the trailing newline. A last line
+// without a trailing newline is returned with its content; any error other than
+// io.EOF is returned even when part of a line was read.
 func readPassphraseLine(reader *bufio.Reader) (string, error) {
 	line, err := reader.ReadString('\n')
-	if err != nil && line == "" {
-		if errors.Is(err, os.ErrClosed) {
-			return "", fmt.Errorf("read passphrase: %w", err)
-		}
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", fmt.Errorf("read passphrase: %w", err)
+	}
+	if line == "" && err != nil {
 		return "", fmt.Errorf("read passphrase: %w", err)
 	}
 
