@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -150,8 +151,8 @@ func TestIdentityShowWithPipedPassphrase(t *testing.T) {
 	t.Setenv(passphraseEnv, "")
 
 	dataDir := t.TempDir()
-	// identity new with a piped passphrase and its confirmation.
-	if _, _, err := runCommand(t, []string{"identity", "new", "--data-dir", dataDir}, "piped passphrase\npiped passphrase\n"); err != nil {
+	// identity new with a single piped passphrase: non-TTY input is not confirmed.
+	if _, _, err := runCommand(t, []string{"identity", "new", "--data-dir", dataDir}, "piped passphrase\n"); err != nil {
 		t.Fatalf("identity new with piped passphrase: %v", err)
 	}
 
@@ -278,8 +279,42 @@ func TestIdentityKeystoreStaysInDataDir(t *testing.T) {
 		t.Fatalf("keystore file not found in %s, entries: %v", dataDir, entries)
 	}
 
-	// Nothing may be written next to the package sources.
-	if _, statErr := os.Stat(filepath.Join("cmd", "geektalk", identity.KeystoreFilename)); statErr == nil {
+	// Nothing may be written next to the package sources: go test runs with the
+	// working directory inside cmd/geektalk, so check the bare filename.
+	if _, statErr := os.Stat(identity.KeystoreFilename); statErr == nil {
 		t.Fatal("a keystore was written into the repository")
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("check for a stray keystore: %v", statErr)
+	}
+}
+
+func TestIdentityNewRespectsConfigDataDir(t *testing.T) {
+	t.Setenv(passphraseEnv, "config passphrase")
+
+	configDir := t.TempDir()
+	configDataDir := t.TempDir()
+
+	configPath := filepath.Join(configDir, "config.json")
+	contents := []byte(`{"data_dir": "` + configDataDir + `"}`)
+	if err := os.WriteFile(configPath, contents, 0o600); err != nil {
+		t.Fatalf("write config file: %v", err)
+	}
+
+	stdout, _, err := runCommand(t, []string{"identity", "new", "--config", configPath, "--json"}, "")
+	if err != nil {
+		t.Fatalf("identity new --config: %v", err)
+	}
+
+	var info identityInfo
+	if err := json.Unmarshal([]byte(strings.TrimSpace(stdout)), &info); err != nil {
+		t.Fatalf("decode JSON output: %v\n%s", err, stdout)
+	}
+
+	wantPath := identity.DefaultKeystorePath(configDataDir)
+	if info.KeystorePath != wantPath {
+		t.Fatalf("keystore_path = %q, want %q", info.KeystorePath, wantPath)
+	}
+	if _, statErr := os.Stat(wantPath); statErr != nil {
+		t.Fatalf("keystore not created at %q: %v", wantPath, statErr)
 	}
 }
