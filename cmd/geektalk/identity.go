@@ -245,7 +245,9 @@ func readPassphraseTerminal(cmd *cobra.Command, file *os.File, confirm bool) (st
 	}
 
 	first, err := term.ReadPassword(int(file.Fd()))
-	fmt.Fprintln(cmd.ErrOrStderr())
+	if _, werr := fmt.Fprintln(cmd.ErrOrStderr()); werr != nil {
+		return "", werr
+	}
 	if err != nil {
 		return "", fmt.Errorf("read passphrase: %w", err)
 	}
@@ -264,7 +266,9 @@ func readPassphraseTerminal(cmd *cobra.Command, file *os.File, confirm bool) (st
 	}
 
 	second, err := term.ReadPassword(int(file.Fd()))
-	fmt.Fprintln(cmd.ErrOrStderr())
+	if _, werr := fmt.Fprintln(cmd.ErrOrStderr()); werr != nil {
+		return "", werr
+	}
 	if err != nil {
 		return "", fmt.Errorf("read passphrase confirmation: %w", err)
 	}
